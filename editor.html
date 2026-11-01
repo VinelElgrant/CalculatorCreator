@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f5f6fa">
+    <title>계산기 편집</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="storage.js" defer></script>
+    <script src="formula.js" defer></script>
+    <script src="script.js" defer></script>
+</head>
+<body>
+    <main class="workspace editor-screen">
+        <header class="page-header">
+            <div class="page-header-top">
+                <div class="page-title-wrap">
+                    <a class="back-button" href="index.html">← 내 계산기</a>
+                    <div class="eyebrow"><span class="eyebrow-dot"></span> CALCULATOR BUILDER</div>
+                    <h1><input id="calculatorName" type="text" value="나만의 계산기 만들기" aria-label="계산기 이름"></h1>
+                </div>
+                <button id="saveCalculatorButton" type="button">계산기 저장</button>
+            </div>
+            <p>필요한 영역을 추가해 계산기 템플릿을 구성해보세요.</p>
+        </header>
+
+        <section class="builder-card" aria-label="계산기 구성 도구">
+            <div class="toolbar-heading">
+                <div><h2>영역 추가</h2><p>계산기에 사용할 입력 영역을 추가하세요.</p></div>
+                <span class="toolbar-icon" aria-hidden="true">＋</span>
+            </div>
+            <div id="elementControls">
+                <div class="control-field type-field">
+                    <label for="elementType">영역 종류</label>
+                    <select id="elementType">
+                        <option value="label">값 입력 (레이블)</option>
+                        <option value="formula">수식 입력</option>
+                        <option value="slider">범위 슬라이더</option>
+                        <option value="radio">라디오 버튼</option>
+                        <option value="checkbox">체크박스</option>
+                        <option value="toggle">ON/OFF 토글</option>
+                        <option value="weight">가중치 그래프</option>
+                        <option value="color">컬러 영역</option>
+                    </select>
+                </div>
+                <button id="addElementButton" type="button"><span aria-hidden="true">＋</span> 영역 추가</button>
+            </div>
+        </section>
+
+        <div class="workspace-heading">
+            <div><h2>작업 영역</h2><span id="elementSummary">아직 추가된 항목이 없습니다</span></div>
+            <span class="area-count" id="areaSummary">0개 영역</span>
+        </div>
+        <div id="elementContainer" aria-live="polite">
+            <div class="empty-state" id="emptyState">
+                <div class="empty-icon" aria-hidden="true"><span>＋</span></div>
+                <strong>계산기 영역을 추가해보세요</strong>
+                <p>위에서 영역 종류를 선택한 다음<br>영역 추가를 눌러 시작할 수 있어요.</p>
+            </div>
+        </div>
+        <div id="saveStatus" class="save-status" role="status" aria-live="polite"></div>
+    </main>
+</body>
+</html>
