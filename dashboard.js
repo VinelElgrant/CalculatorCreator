@@ -1,6 +1,83 @@
 const calculatorGrid = document.getElementById("calculatorGrid");
 const dashboardStatus = document.getElementById("dashboardStatus");
 const SAMPLE_CALCULATOR_ID = "sample-final-skill-damage";
+const TEMPLATE_FORMAT = "calc-creator-template";
+const TEMPLATE_VERSION = 1;
+const templateFileInput = document.getElementById("templateFileInput");
+
+function templateFileName(title) {
+    const safe = String(title || "계산기").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "계산기";
+    return `${safe}.calc-template.json`;
+}
+
+function downloadTemplate(calculatorId) {
+    const calculator = window.CalculatorStore.get(calculatorId);
+    if (!calculator) {
+        dashboardStatus.textContent = "계산기를 찾을 수 없어 템플릿을 내려받지 못했습니다.";
+        return;
+    }
+    const { id, sampleVersion, ...definition } = calculator;
+    const template = {
+        format: TEMPLATE_FORMAT,
+        version: TEMPLATE_VERSION,
+        exportedAt: new Date().toISOString(),
+        calculator: definition
+    };
+    const blob = new Blob([JSON.stringify(template, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = templateFileName(calculator.title);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    dashboardStatus.textContent = `“${calculator.title}” 템플릿을 내려받았습니다.`;
+}
+
+function parseTemplate(text) {
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch {
+        throw new Error("JSON 형식이 아닌 파일입니다.");
+    }
+    if (!data || data.format !== TEMPLATE_FORMAT || !data.calculator) {
+        throw new Error("계산기 템플릿 파일이 아닙니다.");
+    }
+    if (typeof data.version !== "number" || data.version > TEMPLATE_VERSION) {
+        throw new Error("지원하지 않는 템플릿 버전입니다.");
+    }
+    const source = data.calculator;
+    const validArea = area => area && typeof area === "object" &&
+        typeof area.id === "string" && typeof area.type === "string" && Array.isArray(area.items) &&
+        area.items.every(item => item && typeof item.id === "string" && Array.isArray(item.fields));
+    if (!Array.isArray(source.areas) || !source.areas.every(validArea)) {
+        throw new Error("템플릿의 영역 정보가 올바르지 않습니다.");
+    }
+    return {
+        ...source,
+        id: `calc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        title: String(source.title || "").trim() || "불러온 계산기",
+        updatedAt: new Date().toISOString()
+    };
+}
+
+templateFileInput.addEventListener("change", async () => {
+    const file = templateFileInput.files?.[0];
+    templateFileInput.value = "";
+    if (!file) return;
+    try {
+        const calculator = parseTemplate(await file.text());
+        const calculators = window.CalculatorStore.load();
+        calculators.unshift(calculator);
+        window.CalculatorStore.save(calculators);
+        dashboardStatus.textContent = `“${calculator.title}” 템플릿을 불러왔습니다.`;
+        renderCalculatorList();
+    } catch (error) {
+        dashboardStatus.textContent = `템플릿을 불러오지 못했습니다: ${error.message || "알 수 없는 오류"}`;
+    }
+});
 
 function createSampleCalculator() {
     const textField = (name, value) => ({ name, type: "text", value });
@@ -163,9 +240,8 @@ function renderCalculatorList() {
         templateButton.type = "button";
         templateButton.className = "card-template-button";
         templateButton.textContent = "템플릿 내려받기";
-        templateButton.addEventListener("click", () => {
-            dashboardStatus.textContent = "템플릿 내려받기는 추후 연결할 예정입니다.";
-        });
+        templateButton.setAttribute("aria-label", `${calculator.title} 템플릿 내려받기`);
+        templateButton.addEventListener("click", () => downloadTemplate(calculator.id));
 
         const runLink = document.createElement("a");
         runLink.className = "card-run-button";
@@ -194,6 +270,13 @@ function renderCalculatorList() {
         });
         calculatorGrid.appendChild(sampleCard);
     }
+
+    const importCard = document.createElement("button");
+    importCard.type = "button";
+    importCard.className = "add-calculator-card import-template-card";
+    importCard.innerHTML = '<span class="add-card-icon" aria-hidden="true">⇪</span><strong>템플릿 불러오기</strong><span>내려받은 템플릿 파일(.json)로 계산기 추가</span>';
+    importCard.addEventListener("click", () => templateFileInput.click());
+    calculatorGrid.appendChild(importCard);
 
     const addCard = document.createElement("a");
     addCard.className = "add-calculator-card";

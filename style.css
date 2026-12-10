@@ -334,6 +334,7 @@ input.input-invalid, textarea.input-invalid, select.input-invalid { border-color
 .add-card-icon { width: 37px; height: 37px; display: grid; place-items: center; border-radius: 11px; color: var(--purple); background: #eeedff; font-size: 24px; }
 .add-calculator-card strong { font-size: 13px; }
 .add-calculator-card > span:last-child { color: #9297a5; font-size: 10px; }
+.import-template-card { width: 100%; font: inherit; }
 .sample-calculator-card { min-height: 205px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 18px; border: 1px solid #3d5653; border-radius: 13px; color: #d6e4e1; background: #232a29; text-align: center; cursor: pointer; transition: border-color .18s, background .18s, transform .18s; }
 .sample-calculator-card:hover { transform: translateY(-2px); border-color: #39c5bb; background: #293331; }
 .sample-card-icon { width: 37px; height: 37px; display: grid; place-items: center; border-radius: 11px; color: #151918; background: #39c5bb; font-size: 22px; font-weight: 700; }
