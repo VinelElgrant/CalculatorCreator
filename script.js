@@ -21,12 +21,16 @@ const typeNames = {
     formula: "수식 입력",
     slider: "범위 슬라이더",
     radio: "라디오 버튼",
-    checkbox: "체크박스",
-    toggle: "ON/OFF 토글",
+    toggle: "일괄 토글 영역",
+    "individual-toggle": "개별 토글",
     weight: "가중치 그래프",
     color: "컬러 영역",
     result: "계산 결과"
 };
+
+function toggleEnabledFor(area, row) {
+    return area.type === "individual-toggle" ? row?.dataset.toggleEnabled === "true" : area.toggleEnabled;
+}
 
 function makeAreaId(number) {
     let id = "";
@@ -57,9 +61,11 @@ function syncCountControls(area) {
 
 function refreshFormulaWarnings() {
     const calculation = window.CalculatorFormula.calculateCalculator({ areas: areas.map(getAreaSnapshot) });
-    areas.filter(area => ["formula", "checkbox", "radio"].includes(area.type) || area.isResult).forEach(area => {
+    areas.filter(area => ["formula", "radio", "toggle", "individual-toggle"].includes(area.type) || area.isResult).forEach(area => {
         [...area.container.children].forEach(row => {
-            const expression = row.querySelector(".formula-expression, .result-expression")?.value || "";
+            const expression = ["toggle", "individual-toggle"].includes(area.type)
+                ? row.querySelector(toggleEnabledFor(area, row) ? ".toggle-on-expression" : ".toggle-off-expression")?.value || ""
+                : row.querySelector(".formula-expression, .result-expression")?.value || "";
             const value = calculation.values[row.dataset.elementId];
             const error = calculation.errors[row.dataset.elementId];
             const displayValue = Number.isFinite(value)
@@ -89,17 +95,19 @@ function refreshFormulaWarnings() {
 
 function getFormulaReferenceEntries(excludedReference = "", currentNodeId = "") {
     const currentCalculation = window.CalculatorFormula.calculateCalculator({ areas: areas.map(getAreaSnapshot) });
-    const computedRows = areas.filter(area => area.isResult || ["formula", "checkbox", "radio"].includes(area.type))
-        .flatMap(area => [...area.container.children]);
-    const computedIds = new Set(computedRows.map(row => row.dataset.elementId));
+    const computedRows = areas.filter(area => area.isResult || ["formula", "radio", "toggle", "individual-toggle"].includes(area.type))
+        .flatMap(area => [...area.container.children].map(row => ({ area, row })));
+    const computedIds = new Set(computedRows.map(({ row }) => row.dataset.elementId));
     const dependencies = new Map();
-    computedRows.forEach(row => {
-        const expression = row.querySelector(".result-expression, .formula-expression")?.value || "";
+    computedRows.forEach(({ area, row }) => {
+        const expression = ["toggle", "individual-toggle"].includes(area.type)
+            ? row.querySelector(toggleEnabledFor(area, row) ? ".toggle-on-expression" : ".toggle-off-expression")?.value || ""
+            : row.querySelector(".result-expression, .formula-expression")?.value || "";
         const references = [...expression.matchAll(/#(\d+)/g)].map(match => `=${match[1]}`);
         areas.filter(area => !area.isResult).forEach(area => {
             const pattern = new RegExp(`(^|[^A-Za-z0-9_])(${area.id}\\d+)(?=$|[^A-Za-z0-9_])`, "g");
             for (const match of expression.matchAll(pattern)) {
-                if (match[2] === `${area.id}0` && ["checkbox", "radio"].includes(area.type)) {
+                if (match[2] === `${area.id}0` && area.type === "radio") {
                     references.push(...[...area.container.children].map(choiceRow => choiceRow.dataset.elementId));
                 } else references.push(match[2]);
             }
@@ -131,16 +139,30 @@ function getFormulaReferenceEntries(excludedReference = "", currentNodeId = "") 
         if (area.isResult) {
             const unit = valueOf(".result-unit");
             value = `${valueOf(".result-value") || "0"}${unit ? ` ${unit}` : ""}`;
-        } else if (area.type === "label") value = valueOf(".label-default-value") || "0";
-        else if (area.type === "formula") value = row.querySelector(".formula-value")?.textContent?.trim() || "0";
-        else if (area.type === "slider") value = valueOf(".range-value") || "0";
-        else if (area.type === "percent") value = `${valueOf(".percent-value") || "0"}%`;
-        else if (area.type === "select") value = valueOf(".select-default") || "0";
-        else if (area.type === "weight") value = `${valueOf(".weight-value") || "0"}%`;
-        else if (area.type === "color") value = valueOf(".color-value") || "#39c5bb";
-        else if (["radio", "checkbox", "toggle"].includes(area.type)) {
-            const choice = row.querySelector("input[type='checkbox'], input[type='radio']");
-            value = row.querySelector(".formula-value")?.textContent?.trim() || (choice?.checked ? "0" : "0");
+        }
+        else if (area.type === "label") {
+            value = valueOf(".label-default-value") || "0";
+        }
+        else if (area.type === "formula") {
+            value = row.querySelector(".formula-value")?.textContent?.trim() || "0";
+        }
+        else if (area.type === "slider") {
+            value = valueOf(".range-value") || "0";
+        }
+        else if (area.type === "percent") {
+            value = `${valueOf(".percent-value") || "0"}%`;
+        }
+        else if (area.type === "select") {
+            value = valueOf(".select-default") || "0";
+        }
+        else if (area.type === "weight") {
+            value = valueOf(".weight-value") || "0";
+        }
+        else if (area.type === "color") {
+            value = valueOf(".color-value") || "#39c5bb";
+        }
+        else if (area.type === "radio" || ["toggle", "individual-toggle"].includes(area.type)) {
+            value = row.querySelector(".formula-value")?.textContent?.trim() || "0";
         }
         const indicator = row.querySelector(".result-error-indicator");
         const warnings = [];
@@ -155,12 +177,19 @@ function getFormulaReferenceEntries(excludedReference = "", currentNodeId = "") 
             warning: warnings.filter(Boolean).join(" · ")
         };
     })).filter(entry => entry.reference !== excludedReference);
-    areas.filter(area => ["checkbox", "radio"].includes(area.type)).forEach(area => {
+    areas.filter(area => area.type === "radio").forEach(area => {
         const reference = `${area.id}0`;
         if ([...area.container.children].some(row => row.dataset.elementId === excludedReference)) return;
         if (reference === excludedReference) return;
         const value = currentCalculation.values[reference];
-        entries.push({ name: `${area.name} 선택값`, reference, value: Number.isFinite(value) ? String(value) : "—", group: area.id, color: `hsl(${area.colorHue} 47.06% 68%)`, warning: currentCalculation.errors[reference]?.message || "" });
+        entries.push({
+            name: `${area.name} 선택값`,
+            reference,
+            value: Number.isFinite(value) ? String(value) : "—",
+            group: area.id,
+            color: `hsl(${area.colorHue} 47.06% 68%)`,
+            warning: currentCalculation.errors[reference]?.message || ""
+        });
     });
     return entries;
 }
@@ -262,10 +291,6 @@ function createFormulaEditor(area, id, className, ariaLabel, placeholder) {
             ["()", "()", 1, true], ["^", "^()", 2, false], ["%", "%()", 2, false],
             ["+", "+()", 2, false], ["-", "-()", 2, false], ["*", "*()", 2, false],
             ["/", "/()", 2, false], [".", ".", 1, false]
-        ] },
-        { title: "조건", keys: [
-            ["<", "<", 1, false], [">", ">", 1, false], ["≤", "<=", 2, false], ["≥", ">=", 2, false],
-            ["=", "=", 1, false], ["≠", "!=", 2, false], ["!", "!", 1, false], ["if", "if(,,)", 3, true]
         ] }
     ];
     const keyDescriptions = {
@@ -282,14 +307,6 @@ function createFormulaEditor(area, id, className, ariaLabel, placeholder) {
         "π": "원주율 상수 PI를 입력합니다.",
         e: "자연상수 e를 입력합니다.",
         "()": "괄호를 입력하고 안쪽에 커서를 둡니다. 계산 순서를 묶을 때 사용합니다.",
-        "<": "왼쪽 값이 오른쪽 값보다 작은지 비교합니다.",
-        ">": "왼쪽 값이 오른쪽 값보다 큰지 비교합니다.",
-        "≤": "왼쪽 값이 오른쪽 값 이하인지 비교합니다.",
-        "≥": "왼쪽 값이 오른쪽 값 이상인지 비교합니다.",
-        "=": "두 값이 같은지 비교하거나 등호를 입력합니다.",
-        "≠": "두 값이 서로 다른지 비교합니다.",
-        "!": "조건의 참/거짓을 반대로 바꿉니다.",
-        if: "조건에 따라 두 값 중 하나를 선택합니다. if(조건, 참일 때, 거짓일 때)",
         "^": "거듭제곱 연산자입니다. 예: 2^3",
         "%": "나머지를 계산합니다. 예: 7%3 = 1",
         "+": "두 값을 더합니다.",
@@ -333,7 +350,7 @@ function createFormulaEditor(area, id, className, ariaLabel, placeholder) {
         const ownReference = area.isResult ? `#${id.slice(1)}` : id;
         const allEntries = getFormulaReferenceEntries(ownReference, id);
         const entries = allEntries.filter(entry => {
-            const choiceArea = areas.find(candidate => ["checkbox", "radio"].includes(candidate.type) && candidate.id === entry.group);
+            const choiceArea = areas.find(candidate => candidate.type === "radio" && candidate.id === entry.group);
             return !choiceArea || entry.reference === `${choiceArea.id}0` || expandedChoiceAreas.has(choiceArea.id);
         });
         referenceList.replaceChildren();
@@ -345,7 +362,7 @@ function createFormulaEditor(area, id, className, ariaLabel, placeholder) {
             return;
         }
         let previousGroup = null;
-        const shownToggles = new Set();
+        const shownRadioGroups = new Set();
         entries.forEach(entry => {
             if (previousGroup !== null && previousGroup !== entry.group) {
                 const divider = document.createElement("div");
@@ -354,9 +371,9 @@ function createFormulaEditor(area, id, className, ariaLabel, placeholder) {
                 referenceList.appendChild(divider);
             }
             previousGroup = entry.group;
-            const choiceArea = areas.find(candidate => ["checkbox", "radio"].includes(candidate.type) && candidate.id === entry.group);
-            if (choiceArea && !shownToggles.has(choiceArea.id)) {
-                shownToggles.add(choiceArea.id);
+            const choiceArea = areas.find(candidate => candidate.type === "radio" && candidate.id === entry.group);
+            if (choiceArea && !shownRadioGroups.has(choiceArea.id)) {
+                shownRadioGroups.add(choiceArea.id);
                 const expand = document.createElement("button");
                 expand.type = "button";
                 expand.className = "formula-reference-expand";
@@ -448,12 +465,6 @@ function reindexAreas() {
         section.dataset.areaId = newId;
         section.querySelector(".area-identifier").textContent = newId;
         area.countInput.id = `count-area-${index + 1}`;
-        if (area.checkboxLimitInput) {
-            area.checkboxLimitInput.id = `checkbox-limit-${index + 1}`;
-            area.checkboxLimitInput.setAttribute("aria-label", `${newId} 체크박스 최대 선택 개수, 비우면 제한 없음`);
-            const limitLabel = section.querySelector(".checkbox-limit-settings > label");
-            if (limitLabel) limitLabel.htmlFor = area.checkboxLimitInput.id;
-        }
         [...area.container.children].forEach(row => {
             const oldElementId = row.dataset.elementId;
             const suffix = oldElementId.slice(oldId.length);
@@ -489,6 +500,8 @@ function createArea(type, isResult = false, savedArea = null) {
         type,
         name: savedArea?.name ?? typeNames[type],
         colorHue: isResult ? null : (savedArea?.colorHue ?? Math.floor(Math.random() * 360)),
+        toggleEnabled: Boolean(savedArea?.toggleEnabled),
+        savedItems: savedArea?.items || [],
         count: 0,
         container: null,
         isResult,
@@ -561,50 +574,26 @@ function createArea(type, isResult = false, savedArea = null) {
         updateSummary();
     });
 
-    header.append(heading, countControl, deleteButton);
-
-    let checkboxLimitInput = null;
-    let checkboxLimitMessage = null;
-    if (type === "checkbox") {
-        const settings = document.createElement("div");
-        settings.className = "area-settings-row checkbox-limit-settings";
-        const limitLabel = document.createElement("label");
-        limitLabel.textContent = "체크 선택 제한";
-        const limitInput = document.createElement("input");
-        limitInput.type = "number";
-        limitInput.min = "1";
-        limitInput.max = String(initialCount);
-        limitInput.placeholder = "제한 없음";
-        limitInput.inputMode = "numeric";
-        limitInput.setAttribute("aria-label", `${area.id} 체크박스 최대 선택 개수, 비우면 제한 없음`);
-        const limitHint = document.createElement("span");
-        limitHint.className = "checkbox-limit-hint";
-        limitHint.textContent = "비우면 제한 없이 선택할 수 있습니다.";
-        limitLabel.htmlFor = `checkbox-limit-${nextAreaNumber}`;
-        limitInput.id = `checkbox-limit-${nextAreaNumber}`;
-        checkboxLimitMessage = document.createElement("span");
-        checkboxLimitMessage.className = "checkbox-limit-message";
-        checkboxLimitMessage.setAttribute("role", "status");
-        settings.append(limitLabel, limitInput, limitHint, checkboxLimitMessage);
-        section.appendChild(settings);
-        checkboxLimitInput = limitInput;
-        area.checkboxLimitInput = limitInput;
-        area.checkboxLimitMessage = checkboxLimitMessage;
-        limitInput.addEventListener("input", () => {
-            const limit = Number(limitInput.value);
-            const validLimit = limitInput.value === "" || (Number.isInteger(limit) && limit > 0);
-            limitInput.setCustomValidity(validLimit ? "" : "제한 개수는 1 이상의 정수로 입력해주세요.");
-            if (limitInput.value && validLimit) {
-                limitInput.max = String(area.count);
-                const checked = [...area.container.querySelectorAll("input[type='checkbox']:checked")];
-                checked.slice(limit).forEach(input => {
-                    input.checked = false;
-                    markModified(input.closest(".calculator-element"));
-                });
-            }
-            checkboxLimitMessage.textContent = "";
+    const toggleButton = type === "toggle" ? document.createElement("button") : null;
+    if (toggleButton) {
+        toggleButton.type = "button";
+        toggleButton.className = "area-toggle-button";
+        const updateToggleButton = () => {
+            toggleButton.textContent = area.toggleEnabled ? "ON" : "OFF";
+            toggleButton.setAttribute("aria-pressed", String(area.toggleEnabled));
+            toggleButton.setAttribute("aria-label", `${area.name} ${area.toggleEnabled ? "켜짐" : "꺼짐"}`);
+        };
+        updateToggleButton();
+        toggleButton.addEventListener("click", () => {
+            area.toggleEnabled = !area.toggleEnabled;
+            updateToggleButton();
+            refreshFormulaWarnings();
+            refreshFormulaKeyboards();
         });
     }
+    header.append(heading, countControl);
+    if (toggleButton) header.appendChild(toggleButton);
+    header.appendChild(deleteButton);
 
     if (type === "weight") {
         const settings = document.createElement("div");
@@ -617,7 +606,7 @@ function createArea(type, isResult = false, savedArea = null) {
         total.textContent = "합계 0%";
         const note = document.createElement("span");
         note.className = "weight-note";
-        note.textContent = "각 항목의 비율을 조절하세요.";
+        note.textContent = "가중치 원값을 입력하면 수식에서 합계 대비 비율을 반환합니다.";
         settings.append(chart, total, note);
         section.appendChild(settings);
         area.weightChart = chart;
@@ -630,11 +619,6 @@ function createArea(type, isResult = false, savedArea = null) {
     area.container = elements;
     area.countInput = countInput;
     area.countSlider = countSlider;
-    area.checkboxLimitInput = checkboxLimitInput;
-    area.checkboxLimitMessage = checkboxLimitMessage;
-    if (checkboxLimitInput && savedArea?.checkboxSelectionLimit != null) {
-        checkboxLimitInput.value = String(savedArea.checkboxSelectionLimit);
-    }
 
     const setCount = requested => {
         const parsed = Number(requested);
@@ -675,7 +659,7 @@ function createArea(type, isResult = false, savedArea = null) {
 function markModified(row) {
     const modified = [...row.querySelectorAll("input, textarea, select")].some(control => {
         if (control.readOnly) return false;
-        if (control.type === "checkbox" || control.type === "radio") return control.checked !== control.defaultChecked;
+        if (control.type === "radio") return control.checked !== control.defaultChecked;
         const defaultValue = control.tagName === "SELECT" ? control.dataset.resetValue : control.defaultValue;
         return control.value !== (defaultValue ?? "");
     });
@@ -686,7 +670,15 @@ function markModified(row) {
     if (area) syncCountControls(area);
 }
 
-function createFormulaInputRows(area, id, { identifier, name, warning, expressionPlaceholder, valueElement, unitElement = null, titleControl = null }) {
+function createFormulaInputRows(area, id, {
+    identifier,
+    name,
+    warning,
+    expressionPlaceholder,
+    valueElement,
+    unitElement = null,
+    titleControl = null
+}) {
     const title = document.createElement("div");
     title.className = area.isResult ? "result-title" : "formula-title";
     if (titleControl) title.classList.add("choice-formula-title");
@@ -727,7 +719,8 @@ function createFormulaInputRows(area, id, { identifier, name, warning, expressio
         fields.className = "result-value-fields";
         fields.append(valueElement, unitElement);
         valueRow.append(valueSpacer, valueLabel, fields);
-    } else {
+    }
+    else {
         valueRow.append(valueSpacer, valueLabel, valueElement);
     }
 
@@ -767,6 +760,7 @@ function createElement(area, index) {
         resultName.className = "result-name";
         resultName.placeholder = "결과명";
         resultName.setAttribute("aria-label", `${id} 결과명`);
+
         const errorIndicator = document.createElement("span");
         errorIndicator.className = "result-error-indicator";
         errorIndicator.hidden = true;
@@ -794,7 +788,8 @@ function createElement(area, index) {
             unitElement: resultUnit
         });
         content.append(resultLayout.title, resultLayout.expressionRow, resultLayout.valueRow);
-    } else if (type === "label") {
+    }
+    else if (type === "label") {
         const labelName = document.createElement("input");
         labelName.type = "text";
         labelName.className = "label-name";
@@ -810,7 +805,8 @@ function createElement(area, index) {
         labelName.addEventListener("input", () => markModified(row));
         value.addEventListener("input", () => markModified(row));
         content.append(labelName, value);
-    } else if (type === "color") {
+    }
+    else if (type === "color") {
         const name = document.createElement("input");
         name.type = "text";
         name.className = "option-name";
@@ -845,7 +841,88 @@ function createElement(area, index) {
         colorNameRow.append(name, collapseColor);
         colorStack.append(colorNameRow, colorField);
         content.append(colorStack);
-    } else if (type === "formula") {
+    }
+    else if (["toggle", "individual-toggle"].includes(type)) {
+        content.classList.add("formula-content", "toggle-content");
+        const title = document.createElement("div");
+        title.className = `formula-title toggle-formula-title${type === "individual-toggle" ? " individual-toggle-title" : ""}`;
+        const name = document.createElement("input");
+        name.type = "text";
+        name.className = "option-name";
+        name.placeholder = "효과 항목 이름";
+        name.setAttribute("aria-label", `${id} 효과 항목 이름`);
+        const warning = document.createElement("span");
+        warning.className = "result-error-indicator formula-error-indicator";
+        warning.hidden = true;
+        warning.setAttribute("role", "img");
+        warning.setAttribute("aria-label", "수식 오류");
+        title.append(identifier, warning, name);
+        name.addEventListener("input", () => markModified(row));
+
+        if (type === "individual-toggle") {
+            const savedItem = area.savedItems[index - 1];
+            row.dataset.toggleEnabled = String(Boolean(savedItem?.toggleEnabled));
+            const itemToggleButton = document.createElement("button");
+            itemToggleButton.type = "button";
+            itemToggleButton.className = "area-toggle-button item-toggle-button";
+            const updateItemToggleButton = () => {
+                const enabled = row.dataset.toggleEnabled === "true";
+                itemToggleButton.textContent = enabled ? "ON" : "OFF";
+                itemToggleButton.setAttribute("aria-pressed", String(enabled));
+                itemToggleButton.setAttribute("aria-label", `${id} ${name.value || "항목"} ${enabled ? "켜짐" : "꺼짐"}`);
+            };
+            updateItemToggleButton();
+            itemToggleButton.addEventListener("click", () => {
+                row.dataset.toggleEnabled = String(row.dataset.toggleEnabled !== "true");
+                updateItemToggleButton();
+                markModified(row);
+                refreshFormulaWarnings();
+                refreshFormulaKeyboards();
+            });
+            name.addEventListener("input", updateItemToggleButton);
+            title.appendChild(itemToggleButton);
+            row._updateToggleButton = updateItemToggleButton;
+        }
+
+        const addToggleExpression = (initialValue, fieldClass, labelText) => {
+            const expressionRow = document.createElement("div");
+            expressionRow.className = "formula-expression-row toggle-expression-row";
+            const spacer = document.createElement("span");
+            spacer.className = "formula-row-id-spacer";
+            spacer.setAttribute("aria-hidden", "true");
+            const label = document.createElement("span");
+            label.className = "result-expression-label toggle-state-label";
+            label.textContent = labelText;
+            const editor = createFormulaEditor(
+                area,
+                id,
+                `formula-expression ${fieldClass}`,
+                `${id} ${labelText} 수식`,
+                `${labelText}일 때 값 또는 수식`
+            );
+            editor.textarea.value = initialValue;
+            editor.textarea.defaultValue = initialValue;
+            editor.textarea.addEventListener("input", () => markModified(row));
+            expressionRow.append(spacer, label, editor.wrapper);
+            return expressionRow;
+        };
+        const onExpression = addToggleExpression("0", "toggle-on-expression", "ON");
+        const offExpression = addToggleExpression("0", "toggle-off-expression", "OFF");
+        const value = document.createElement("output");
+        value.className = "formula-value";
+        value.textContent = "0";
+        const valueRow = document.createElement("div");
+        valueRow.className = "formula-value-row";
+        const valueSpacer = document.createElement("span");
+        valueSpacer.className = "formula-row-id-spacer";
+        valueSpacer.setAttribute("aria-hidden", "true");
+        const valueLabel = document.createElement("span");
+        valueLabel.className = "result-expression-label";
+        valueLabel.textContent = "=";
+        valueRow.append(valueSpacer, valueLabel, value);
+        content.append(title, onExpression, offExpression, valueRow);
+    }
+    else if (type === "formula") {
         content.classList.add("formula-content");
         const formulaTitle = document.createElement("div");
         formulaTitle.className = "formula-title";
@@ -891,7 +968,8 @@ function createElement(area, index) {
         valueIdSpacer.setAttribute("aria-hidden", "true");
         valueRow.append(valueIdSpacer, valueLabel, formulaValue);
         content.append(formulaTitle, expressionRow, valueRow);
-    } else if (type === "slider") {
+    }
+    else if (type === "slider") {
         const name = document.createElement("input");
         name.type = "text";
         name.className = "option-name";
@@ -936,67 +1014,36 @@ function createElement(area, index) {
         name.addEventListener("input", () => markModified(row));
         rangeSettings.append(min, slider, max);
         content.append(name, rangeSettings);
-    } else if (type === "toggle") {
-        const name = document.createElement("input");
-        name.type = "text";
-        name.className = "option-name";
-        name.placeholder = "항목 이름";
-        name.setAttribute("aria-label", `${id} 토글 이름`);
-        const toggleLabel = document.createElement("label");
-        toggleLabel.className = "toggle-control";
-        const toggle = document.createElement("input");
-        toggle.type = "checkbox";
-        toggle.className = "toggle-input";
-        toggle.defaultChecked = false;
-        const toggleTrack = document.createElement("span");
-        toggleTrack.className = "toggle-track";
-        toggleLabel.append(toggle, toggleTrack);
-        name.addEventListener("input", () => markModified(row));
-        toggle.addEventListener("change", () => markModified(row));
-        content.append(name, toggleLabel);
-    } else if (type === "weight") {
+    }
+    else if (type === "weight") {
         const name = document.createElement("input");
         name.type = "text";
         name.className = "option-name";
         name.placeholder = "항목 이름";
         name.setAttribute("aria-label", `${id} 가중치 항목 이름`);
-        const weightRange = document.createElement("input");
-        weightRange.type = "range";
-        weightRange.className = "weight-range";
-        weightRange.min = "0";
-        weightRange.max = "100";
-        const initialWeight = index <= area.initialCount ? String(Math.round(100 / area.initialCount)) : "0";
-        weightRange.value = initialWeight;
-        weightRange.defaultValue = initialWeight;
-        weightRange.setAttribute("aria-label", `${id} 가중치 비율 조절`);
+        const initialWeight = index <= area.initialCount ? "1" : "0";
         const weightValue = document.createElement("input");
         weightValue.type = "number";
         weightValue.className = "weight-value";
         weightValue.min = "0";
-        weightValue.max = "100";
+        weightValue.step = "any";
         weightValue.value = initialWeight;
         weightValue.defaultValue = initialWeight;
-        weightValue.setAttribute("aria-label", `${id} 가중치 비율 직접 입력`);
-        weightRange.addEventListener("input", () => {
-            weightValue.value = weightRange.value;
-            updateWeightChart(area);
-            markModified(row);
-        });
+        weightValue.setAttribute("aria-label", `${id} 가중치 입력`);
         weightValue.addEventListener("input", () => {
-            const value = Math.max(0, Math.min(100, Number(weightValue.value) || 0));
-            weightRange.value = String(value);
             updateWeightChart(area);
             markModified(row);
         });
         name.addEventListener("input", () => markModified(row));
-        content.append(name, weightRange, weightValue, document.createTextNode("%"));
-    } else {
+        content.append(name, weightValue);
+    }
+    else {
         content.classList.add("formula-content");
         const name = document.createElement("input");
         name.type = "text";
         name.className = "option-name";
-        name.placeholder = type === "radio" ? "선택지 이름" : "체크 항목 이름";
-        name.setAttribute("aria-label", `${id} ${type === "radio" ? "라디오" : "체크박스"} 항목 이름`);
+        name.placeholder = "선택지 이름";
+        name.setAttribute("aria-label", `${id} 라디오 항목 이름`);
         name.addEventListener("input", () => markModified(row));
 
         const warning = document.createElement("span");
@@ -1011,23 +1058,8 @@ function createElement(area, index) {
         input.defaultChecked = false;
         if (type === "radio") input.name = `radio-${area.id}`;
         const choiceText = document.createElement("span");
-        choiceText.textContent = type === "radio" ? "선택" : "체크";
+        choiceText.textContent = "선택";
         input.addEventListener("change", () => {
-            if (type === "checkbox" && input.checked) {
-                const rawLimit = area.checkboxLimitInput.value;
-                const parsedLimit = Number(rawLimit);
-                const validLimit = rawLimit === "" || (Number.isInteger(parsedLimit) && parsedLimit > 0);
-                const limit = rawLimit === "" ? Infinity : parsedLimit;
-                const selectedCount = area.container.querySelectorAll("input[type='checkbox']:checked").length;
-                if (!validLimit || selectedCount > limit) {
-                    input.checked = false;
-                    area.checkboxLimitMessage.textContent = validLimit
-                        ? `최대 ${limit}개까지 선택할 수 있습니다.`
-                        : "체크 제한을 1 이상의 정수로 입력해주세요.";
-                } else {
-                    area.checkboxLimitMessage.textContent = "";
-                }
-            }
             markModified(row);
         });
         choiceLabel.append(input, choiceText);
@@ -1056,9 +1088,9 @@ function createElement(area, index) {
     resetButton.addEventListener("click", () => {
         if (!window.confirm(`${id} 항목의 입력 내용과 선택 상태를 초기화할까요?`)) return;
         row.querySelectorAll("input, textarea").forEach(input => {
-            if (input.type === "checkbox" || input.type === "radio") input.checked = input.defaultChecked;
+            if (input.type === "radio") input.checked = input.defaultChecked;
             else if (!input.readOnly) input.value = input.defaultValue ?? "";
-            const eventName = input.type === "checkbox" || input.type === "radio" ? "change" : "input";
+            const eventName = input.type === "radio" ? "change" : "input";
             input.dispatchEvent(new Event(eventName, { bubbles: true }));
         });
         const select = row.querySelector("select");
@@ -1084,7 +1116,6 @@ function updateElements(area, count) {
         area.container.lastElementChild.remove();
     }
     area.count = count;
-    if (area.checkboxLimitInput) area.checkboxLimitInput.max = String(count);
     updateWeightChart(area);
 }
 
@@ -1093,7 +1124,8 @@ function updateWeightChart(area) {
     const values = [...area.container.querySelectorAll(".weight-value")]
         .map(input => Math.max(0, Number(input.value) || 0));
     const total = values.reduce((sum, value) => sum + value, 0);
-    area.weightTotal.textContent = `합계 ${Number.isInteger(total) ? total : total.toFixed(1)}%`;
+    const formattedTotal = Number(total.toPrecision(10)).toString();
+    area.weightTotal.textContent = `합계 ${formattedTotal}`;
 
     if (total === 0) {
         area.weightChart.style.background = "conic-gradient(#e8e9ef 0deg 360deg)";
@@ -1109,7 +1141,7 @@ function updateWeightChart(area) {
         return `${colors[index % colors.length]} ${start}deg ${angle}deg`;
     });
     area.weightChart.style.background = `conic-gradient(${segments.join(", ")})`;
-    area.weightChart.setAttribute("aria-label", `가중치 총 ${Number.isInteger(total) ? total : total.toFixed(1)}퍼센트`);
+    area.weightChart.setAttribute("aria-label", `가중치 총합 ${formattedTotal}`);
 }
 
 function updateSummary() {
@@ -1135,18 +1167,21 @@ function getAreaSnapshot(area) {
         type: area.type,
         name: area.name,
         colorHue: area.colorHue,
+        toggleEnabled: area.type === "toggle" ? area.toggleEnabled : undefined,
         itemCount: area.count,
-        checkboxSelectionLimit: area.checkboxLimitInput?.value
-            ? Number(area.checkboxLimitInput.value)
-            : null,
         items: [...area.container.children].map(row => ({
             id: row.dataset.elementId,
             modified: row.dataset.modified === "true",
+            toggleEnabled: area.type === "individual-toggle" ? row.dataset.toggleEnabled === "true" : undefined,
             fields: [...row.querySelectorAll("input, textarea, select")].map(field => ({
-                name: field.className,
+                name: field.classList.contains("toggle-on-expression")
+                    ? "toggle-on-expression"
+                    : field.classList.contains("toggle-off-expression")
+                        ? "toggle-off-expression"
+                        : field.className,
                 type: field.type,
                 value: field.value,
-                checked: field.type === "checkbox" || field.type === "radio" ? field.checked : undefined
+                checked: field.type === "radio" ? field.checked : undefined
             }))
         }))
     };
@@ -1164,8 +1199,11 @@ function saveCurrentCalculator() {
         nextAreaNumber,
         areas: areas.map(getAreaSnapshot)
     };
-    if (existingIndex >= 0) calculators[existingIndex] = calculator;
-    else calculators.unshift(calculator);
+    if (existingIndex >= 0) {
+        calculators[existingIndex] = calculator;
+    } else {
+        calculators.unshift(calculator);
+    }
     try {
         window.CalculatorStore.save(calculators);
         currentCalculatorId = calculator.id;
@@ -1189,15 +1227,15 @@ function openCalculatorEditor(calculator) {
     currentCalculatorId = calculator.id;
     calculatorNameInput.value = calculator.title || "나만의 계산기 만들기";
     const savedAreas = calculator.areas || [];
-    const savedInputAreas = savedAreas.filter(area => area.type !== "result");
+    const savedInputAreas = savedAreas.filter(area => area.type !== "result" && area.type !== "checkbox");
     if (savedInputAreas.length) {
-    savedInputAreas.forEach(area => {
-        const hasStoredFormula = area.type === "label" && (area.items || []).some(item =>
-            (item.fields || []).some(field => field.name === "formula-expression")
-        );
-        const type = hasStoredFormula ? "formula" : area.type;
-        createArea(type, false, { ...area, type });
-    });
+        savedInputAreas.forEach(area => {
+            const hasStoredFormula = area.type === "label" && (area.items || []).some(item =>
+                (item.fields || []).some(field => field.name === "formula-expression")
+            );
+            const type = hasStoredFormula ? "formula" : area.type;
+            createArea(type, false, { ...area, type });
+        });
     } else {
         createArea("label", false, { itemCount: 3 });
     }
@@ -1225,15 +1263,15 @@ function restoreAreaItems(area, savedItems) {
                         : sourceField;
             const field = fields.find(candidate =>
                 !usedFields.has(candidate) &&
-                candidate.className === savedField.name &&
+                (candidate.className === savedField.name || candidate.classList.contains(savedField.name)) &&
                 (!savedField.type || candidate.type === savedField.type)
-            ) || fields[fieldIndex];
+            ) || (["toggle", "individual-toggle"].includes(area.type) ? null : fields[fieldIndex]);
             if (field) usedFields.add(field);
             return { field, savedField };
         }).filter(entry => entry.field);
 
         restoredFields.forEach(({ field, savedField }) => {
-            if (field.type === "checkbox" || field.type === "radio") field.checked = Boolean(savedField.checked);
+            if (field.type === "radio") field.checked = Boolean(savedField.checked);
             else if (field.tagName !== "SELECT") {
                 const emptyNumericDefault = field.matches(".label-default-value, .percent-value, .weight-value") &&
                     String(savedField.value ?? "").trim() === "";
@@ -1257,11 +1295,12 @@ function restoreAreaItems(area, savedItems) {
             slider.min = min.value;
             slider.max = max.value;
         }
-        const weightValue = row.querySelector(".weight-value");
-        const weightRange = row.querySelector(".weight-range");
-        if (weightValue && weightRange) weightRange.value = weightValue.value;
         row.querySelector(".formula-editor-shell")?._syncText?.();
         row.dataset.modified = String(Boolean(savedItem.modified));
+        if (area.type === "individual-toggle") {
+            row.dataset.toggleEnabled = String(Boolean(savedItem.toggleEnabled));
+            row._updateToggleButton?.();
+        }
     });
     syncCountControls(area);
     updateWeightChart(area);
@@ -1302,7 +1341,8 @@ const requestedCalculatorId = new URLSearchParams(window.location.search).get("i
 const requestedCalculator = requestedCalculatorId ? window.CalculatorStore.get(requestedCalculatorId) : null;
 if (requestedCalculator) {
     openCalculatorEditor(requestedCalculator);
-} else {
+}
+else {
     emptyState.remove();
     if (!areas.length) {
         createArea("label", false, { itemCount: 3 });

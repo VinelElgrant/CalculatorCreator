@@ -1,6 +1,7 @@
 function tokenizeFormula(source) {
     const tokens = [];
     let index = 0;
+
     while (index < source.length) {
         const rest = source.slice(index);
         if (/^\s+/.test(rest)) {
@@ -118,6 +119,7 @@ function calculateFormula(parsedFormula, resolveReference = () => undefined) {
     if (!parsedFormula || parsedFormula.syntaxError || !parsedFormula.ast) {
         return { value: NaN, syntaxError: true, error: parsedFormula?.error || "수식 문법 오류" };
     }
+
     try {
         const evaluate = node => {
             if (node.type === "number") return node.value;
@@ -171,7 +173,9 @@ function calculateFormula(parsedFormula, resolveReference = () => undefined) {
                     case "avg": requireArity(2); return (args[0] + args[1]) / 2;
                     case "log":
                         requireArity(2);
-                        if (args[0] <= 0 || args[0] === 1 || args[1] <= 0) throw new RangeError("log의 밑은 0보다 크고 1이 아니어야 하며, 값은 0보다 커야 합니다.");
+                        if (args[0] <= 0 || args[0] === 1 || args[1] <= 0) {
+                            throw new RangeError("log의 밑은 0보다 크고 1이 아니어야 하며, 값은 0보다 커야 합니다.");
+                        }
                         return Math.log(args[1]) / Math.log(args[0]);
                     case "log10": requireArity(1); return Math.log10(args[0]);
                     case "log2": requireArity(1); return Math.log2(args[0]);
@@ -196,22 +200,33 @@ function calculateCalculator(definition) {
     (definition?.areas || []).forEach(area => (area.items || []).forEach(item => {
         nodes.set(item.id, { area, item });
     }));
-    (definition?.areas || []).filter(area => ["checkbox", "radio"].includes(area.type)).forEach(area => {
+
+    (definition?.areas || []).filter(area => area.type === "radio").forEach(area => {
         nodes.set(`${area.id}0`, { area: { ...area, type: "choice-total" }, item: { id: `${area.id}0`, source: area } });
     });
+
     const state = new Map();
     const results = new Map();
     const stack = [];
     const cycleIds = new Set();
     const field = (item, name) => (item.fields || []).find(entry => entry.name === name) || {};
+
     const inputNumber = node => {
         const { area, item } = node;
         let value;
         if (area.type === "label") value = field(item, "label-default-value").value;
         else if (area.type === "slider") value = field(item, "range-value").value;
         else if (area.type === "percent") value = field(item, "percent-value").value;
-        else if (area.type === "weight") value = field(item, "weight-value").value;
-        else if (area.type === "toggle") return (item.fields || []).find(entry => entry.type === "checkbox")?.checked ? 1 : 0;
+        else if (area.type === "weight") {
+            const rawWeight = Number(field(item, "weight-value").value || 0);
+            const totalWeight = (area.items || []).reduce((sum, weightItem) => {
+                const value = Number(field(weightItem, "weight-value").value || 0);
+                return sum + (Number.isFinite(value) ? Math.max(0, value) : 0);
+            }, 0);
+            value = totalWeight > 0 && Number.isFinite(rawWeight)
+                ? Math.max(0, rawWeight) / totalWeight
+                : 0;
+        }
         else if (area.type === "select") value = field(item, "select-default").value;
         else {
             throw new TypeError(`${item.id} 항목은 숫자로 계산할 수 없습니다.`);
@@ -221,6 +236,7 @@ function calculateCalculator(definition) {
         if (!Number.isFinite(number)) throw new TypeError(`${item.id} 항목 값이 유효한 숫자가 아닙니다.`);
         return number;
     };
+
     const evaluateNode = id => {
         if (!nodes.has(id)) throw new ReferenceError(`참조 항목을 찾을 수 없습니다: ${id}`);
         if (state.get(id) === "done") return results.get(id);
@@ -235,6 +251,7 @@ function calculateCalculator(definition) {
         const node = nodes.get(id);
         const { area, item } = node;
         let result;
+
         try {
             if (area.type === "choice-total") {
                 const choices = item.source.items.filter(choice => {
@@ -248,7 +265,8 @@ function calculateCalculator(definition) {
                     return sum + choiceResult.value;
                 }, 0);
                 result = { value: total, syntaxError: false, error: "", cycle: false };
-            } else if (["checkbox", "radio"].includes(area.type)) {
+            }
+            else if (area.type === "radio") {
                 const control = (item.fields || []).find(entry => entry.type === area.type);
                 if (!control?.checked) result = { value: 0, syntaxError: false, error: "", cycle: false };
                 else {
@@ -260,8 +278,15 @@ function calculateCalculator(definition) {
                         return dependency.value;
                     });
                 }
-            } else if (area.type === "formula" || area.type === "result") {
-                const expressionName = area.type === "result" ? "result-expression" : "formula-expression";
+            }
+            else if (["formula", "result", "toggle", "individual-toggle"].includes(area.type)) {
+                const expressionName = area.type === "result"
+                    ? "result-expression"
+                    : ["toggle", "individual-toggle"].includes(area.type)
+                        ? ((area.type === "individual-toggle" ? item.toggleEnabled : area.toggleEnabled)
+                            ? "toggle-on-expression"
+                            : "toggle-off-expression")
+                        : "formula-expression";
                 const expression = field(item, expressionName).value || "";
                 if (!expression.trim()) {
                     result = { value: 0, syntaxError: false, error: "", cycle: false };
@@ -271,7 +296,7 @@ function calculateCalculator(definition) {
                         const targetId = reference.startsWith("#") ? `=${reference.slice(1)}` : reference;
                         const target = nodes.get(targetId);
                         if (!target) throw new ReferenceError(`참조 항목을 찾을 수 없습니다: ${reference}`);
-                        if (["formula", "result", "checkbox", "radio", "choice-total"].includes(target.area.type)) {
+                        if (["formula", "result", "radio", "toggle", "individual-toggle", "choice-total"].includes(target.area.type)) {
                             const dependency = evaluateNode(targetId);
                             if (dependency.syntaxError) throw Object.assign(new Error(dependency.error), { isCycle: dependency.cycle });
                             return dependency.value;
@@ -300,6 +325,7 @@ function calculateCalculator(definition) {
     nodes.forEach((_, id) => {
         try { evaluateNode(id); } catch { /* Each node retains its own error result. */ }
     });
+
     const values = {};
     const errors = {};
     results.forEach((result, id) => {
